@@ -146,6 +146,8 @@
   .tab td.n, .tab th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .tab tr.capo td { background: var(--fill); font-weight: 600; }
   .tab tr.sotto td.n { color: var(--red); font-weight: 600; }
+  .nota-giove, .allarme { margin: 0 0 12px; font-size: 14px; }
+  .allarme { color: var(--red); font-weight: 600; }
   .tab .badge { color: #fff; background: var(--red); font-size: 12px; font-weight: 700; border-radius: 6px; padding: 2px 6px; margin-right: 6px; }
   .tab p { margin: 0; padding: 14px 16px; color: var(--sec); font-size: 15px; }
 
@@ -247,6 +249,7 @@ async function caricaProdotti(token) {
   reparti = j.reparti || {}; store.set("reparti", reparti);
   repartiAcq = j.repartiAcquisti || {}; store.set("repartiAcq", repartiAcq);
   um = j.um || {}; store.set("um", um);
+  store.set("giacenzeGiove", j.giacenzeGiove || null); // data dell'export di Giove da cui vengono le giacenze
   foto = j.foto || {}; store.set("foto", foto); return true;
 }
 
@@ -337,6 +340,20 @@ async function segnaFatto(box, riga, doc) {
     body: JSON.stringify({ token: store.get("token"), tipo: "fatto", riga, doc, on: box.checked }) }).then(r => r.json()).catch(() => null);
   if (!j || j.error) { box.checked = !box.checked; avviso("Non salvato: " + (j?.error || "server non raggiungibile"), 4000); }
 }
+// richiesta d'acquisto del magazziniere ordinata al fornitore: intera (codice vuoto) o una riga. Non si torna indietro
+async function richiestaFatta(box, richiesta, codice) {
+  if (!confirm(codice ? `Segnare ${codice} come ordinato? Esce dalle richieste aperte e non si può annullare.` : "Segnare tutta la richiesta come ordinata? Esce dalle richieste aperte e non si può annullare.")) return box.checked = false;
+  box.disabled = true;
+  const j = await fetch(SCRIPT_URL, { method: "POST", headers: { "Content-Type": "text/plain" },
+    body: JSON.stringify({ token: store.get("token"), tipo: "fatto", mag: vistaAcquisti.mag, richiesta, codici: codice ? [codice] : [] }) }).then(r => r.json()).catch(() => null);
+  if (!j || j.error) { box.checked = false; box.disabled = false; return avviso("Non salvato: " + (j?.error || "server non raggiungibile"), 4000); }
+  vistaAcquisti();
+}
+// quantità per tornare alla scorta massima (vuota senza massimo): stessa regola della mail del mattino
+const daOrdinare = (g, s) => !s || s[1] === "" || s[1] == null || !(Number(s[1]) > 0) || g === undefined ? "" : Math.max(0, Math.round((Number(s[1]) - Math.max(g, 0)) * 1000) / 1000);
+// data dell'export di Giove da cui vengono le giacenze, con l'avviso se manca, è vecchio o non si è potuto leggere
+const statoGiove = gg => !gg ? "" : `<p class="${gg.errore || gg.vecchie ? "allarme" : "nota-giove"}">${gg.data ? `Giacenze di Giove del <b>${esc(gg.data)}</b>.` : "Nessuna giacenza di Giove."}
+  ${gg.errore ? " " + esc(gg.errore) + "." : gg.vecchie ? " L'export di stamattina non è ancora nella cartella “giacenze giove” su Drive." : ""}</p>`;
 // ufficio acquisti (permesso "giacenze"): sola lettura da computer, un magazzino alla volta scelto dal menu
 async function vistaAcquisti(mag) {
   const m = vistaAcquisti.mag = mag ?? vistaAcquisti.mag ?? "";
@@ -353,26 +370,32 @@ async function vistaAcquisti(mag) {
   const codici = Object.keys(g).sort((a, b) => !!sotto(b) - !!sotto(a) || a.localeCompare(b)), sottoscorta = codici.filter(sotto);
   const riga = (c, extra = "") => `<tr class="${sotto(c) ? "sotto" : ""}"><td>${esc(c)}</td><td>${esc(p[c])}</td><td class="n">${num(g[c])}</td><td class="n">${num(sc[c]?.[0])}</td><td class="n">${num(sc[c]?.[1])}</td>${extra}</tr>`;
   const nome = x => x ? x[0].toUpperCase() + x.slice(1) : "Principale";
+  // "ordinato il …": richiesta chiusa con Fatto, l'articolo aspetta il fornitore (fuori dalla mail finché resta sottoscorta)
+  const ordinato = c => /^ordinato/.test(sil[c] || "") ? esc(sil[c]) : "";
   $("#main").innerHTML = `
     <h2>Magazzino <select onchange="vistaAcquisti(this.value)">${(j.magazzini || [""]).map(x => `<option value="${esc(x)}" ${x === m ? "selected" : ""}>${nome(x)}</option>`).join("")}</select></h2>
-    <div class="kpi"><div><b>${codici.length ? sottoscorta.length : "—"}</b>Articoli sottoscorta<small>${codici.length ? `${sottoscorta.filter(c => richiesto[c]).length} già richiesti` : "giacenze ignote fino al primo inventario"}</small></div>
+    ${statoGiove(j.giacenzeGiove)}
+    <div class="kpi"><div><b>${codici.length ? sottoscorta.length : "—"}</b>Articoli sottoscorta<small>${codici.length ? `${sottoscorta.filter(c => richiesto[c]).length} già richiesti, ${sottoscorta.filter(c => !richiesto[c] && ordinato(c)).length} già ordinati` : "nessuna giacenza di Giove"}</small></div>
       <div><b>${aperti.length}</b>Richieste d'acquisto aperte</div>
       <div><b>${extra.length}</b>Ordini acquisti dai reparti<small>${extra.filter(x => x.urgente).length} urgenti</small></div>
-      <div><b>${codici.length}</b>Codici con giacenza nota<small>su ${Object.keys(p).length} in anagrafica</small></div></div>
+      <div><b>${codici.length}</b>Codici con giacenza Giove<small>su ${Object.keys(p).length} in anagrafica</small></div></div>
     ${m ? "" : `<section><h2>Ordini acquisti dai reparti</h2>
       ${tab("tExt", ["Codice", "Fatto"], extra.map(x => `<tr class="${x.urgente ? "sotto" : ""}">
         <td>${x.urgente ? '<span class="badge">URGENTE</span> ' : ""}${esc(x.codice)}</td>
         <td><input type="checkbox" title="Fatto: sparisce dall'elenco al prossimo aggiornamento" onchange="segnaFatto(this, ${x.riga}, '${esc(x.doc)}')"></td></tr>`).join(""),
         "Nessun ordine acquisti aperto")}</section>`}
     <div class="due"><section><h2>Sottoscorta</h2>
-      ${tab("tSot", ["Codice", "Descrizione", "#Giacenza", "#Scorta min", "#Scorta max", "Richiesto", "No mail"], sottoscorta.map(c => riga(c, `<td>${richiesto[c] ? "il " + esc(richiesto[c]) : ""}</td>
+      ${tab("tSot", ["Codice", "Descrizione", "#Giacenza", "#Scorta min", "#Scorta max", "#Da ordinare", "Richiesto", "No mail"], sottoscorta.map(c => riga(c, `<td class="n">${num(daOrdinare(g[c], sc[c]))}</td>
+        <td>${richiesto[c] ? "il " + esc(richiesto[c]) : ordinato(c)}</td>
         <td><input type="checkbox" title="Non mandare più la mail del mattino per questo articolo finché resta sottoscorta" ${sil[c] ? "checked" : ""} onchange="silenzia(this, '${esc(c)}')"></td>`)).join(""),
-        codici.length ? "Nessun articolo sotto la scorta minima fra quelli con giacenza nota" : "Giacenze non ancora note: il sottoscorta si vedrà dopo il primo inventario fatto dall'app")}</section>
+        codici.length ? "Nessun articolo sotto la scorta minima" : "Nessuna giacenza di Giove: manca l'export nella cartella “giacenze giove”")}</section>
     <section><h2>Richieste d'acquisto aperte</h2>
-      ${tab("tAcq", ["Codice", "Descrizione", "#Giacenza", "#Scorta min", "#Scorta max"], aperti.map(o => capo(o, 5) + o.righe.map(r => riga(r.codice)).join("")).join(""), "Nessuna richiesta aperta")}</section></div>
+      ${tab("tAcq", ["Codice", "Descrizione", "#Giacenza", "#Scorta min", "#Scorta max", "Ordinato"], aperti.map(o =>
+        capo(o, 5).replace(/<\/td><\/tr>$/, `</td><td><input type="checkbox" title="Tutta la richiesta ordinata al fornitore" onchange="richiestaFatta(this, '${esc(o.id)}')"></td></tr>`) +
+        o.righe.map(r => riga(r.codice, `<td><input type="checkbox" title="Ordinato al fornitore" onchange="richiestaFatta(this, '${esc(o.id)}', '${esc(r.codice)}')"></td>`)).join("")).join(""), "Nessuna richiesta aperta")}</section></div>
     <h2>Giacenze <input type="search" placeholder="Cerca codice o descrizione" oninput="cerca(this, 'tGia')"></h2>
     ${tab("tGia", ["Codice", "Descrizione", "#Giacenza", "#Scorta min", "#Scorta max"], codici.map(c => riga(c)).join(""),
-      "Nessuna giacenza nota: un codice compare qui dopo il primo inventario fatto dall'app")}
+      "Nessuna giacenza di Giove: manca l'export nella cartella “giacenze giove”")}
     <button class="link" onclick="vistaAcquisti()">Aggiorna</button><button class="link" onclick="esci()">Cambia codice di accesso</button>`;
 }
 
@@ -384,15 +407,15 @@ function disegnaAdmin(errore) {
   const k = kpi(dati.movimenti, dati.aperti, giacenze, scorte, Object.keys(prodotti).length, new Date(), admin.giorni), perc = v => v == null ? "—" : v + "%";
   const mov = dati.movimenti.filter(m => m[0]).reverse(), // senza le righe vuote rimaste nel foglio
         docOggi = new Set(mov.filter(m => m[1].split(",")[0] === oggi).map(m => m[0])).size;
-  $("#main").innerHTML = `
+  $("#main").innerHTML = `${statoGiove(store.get("giacenzeGiove"))}
     <h2>Indicatori <select onchange="admin.giorni = +this.value; admin()">${[7, 30, 90, 365].map(g => `<option value="${g}" ${g === admin.giorni ? "selected" : ""}>Ultimi ${g} giorni</option>`).join("")}</select></h2>
     <div class="kpi"><div><b>${ord.length}</b>Ordini reparto aperti<small>${ord.filter(o => o.urgente).length} urgenti</small></div>
       <div><b>${k.vecchi}</b>Aperti da più di un giorno<small>${k.vecchi ? `il più vecchio da ${k.piuVecchio} giorni` : "nessuno in attesa"}</small></div>
       <div><b>${perc(k.evasione)}</b>Evasione completa<small>su ${k.righeOrdine} righe d'ordine prelevate</small></div>
       <div><b>${k.tempo == null ? "—" : k.tempo < 48 ? Math.round(k.tempo) + " h" : Math.round(k.tempo / 24) + " g"}</b>Tempo medio di evasione<small>su ${k.evasi} ordini chiusi</small></div>
       <div><b>${acq.length}</b>Richieste d'acquisto aperte</div>
-      <div><b>${k.contati ? k.daRichiedere.length : "—"}</b>Sottoscorta da richiedere<small>${k.contati ? `su ${k.sotto} sottoscorta, fra i ${k.contati} codici contati` : "giacenze ignote fino al primo inventario"}</small></div>
-      <div><b>${perc(k.copertura)}</b>Copertura inventario<small>${k.contati} codici contati su ${Object.keys(prodotti).length}</small></div>
+      <div><b>${k.contati ? k.daRichiedere.length : "—"}</b>Sottoscorta da richiedere<small>${k.contati ? `su ${k.sotto} sottoscorta, fra i ${k.contati} codici con giacenza Giove` : "nessuna giacenza di Giove"}</small></div>
+      <div><b>${perc(k.copertura)}</b>Anagrafica in Giove<small>${k.contati} codici con giacenza Giove su ${Object.keys(prodotti).length}</small></div>
       <div><b>${docOggi}</b>Documenti registrati oggi</div></div>
     ${errore ? `<p class="note red" style="margin:0 4px 16px">${esc(errore)}</p>` : ""}
     <div class="due"><section><h2>Ordini reparto aperti</h2>
@@ -407,7 +430,7 @@ function disegnaAdmin(errore) {
     <section><h2>Sottoscorta da richiedere</h2>
       ${tab("tSot", ["Codice", "Descrizione", "#Giacenza", "#Scorta min", "#Scorta max"], k.daRichiedere.map(c =>
         `<tr class="sotto"><td>${esc(c)}</td><td>${esc(prodotti[c])}</td><td class="n">${num(giacenze[c])}</td><td class="n">${num(scorte[c][0])}</td><td class="n">${num(scorte[c][1])}</td></tr>`).join(""),
-        !k.contati ? "Giacenze non ancora note: il sottoscorta si vedrà dopo il primo inventario fatto dall'app" : k.sotto ? "Tutti i sottoscorta sono già in una richiesta d'acquisto aperta" : "Nessun articolo sotto la scorta minima fra quelli con giacenza nota")}</section></div>
+        !k.contati ? "Nessuna giacenza di Giove: manca l'export nella cartella “giacenze giove”" : k.sotto ? "Tutti i sottoscorta sono già in una richiesta d'acquisto aperta" : "Nessun articolo sotto la scorta minima fra quelli con giacenza nota")}</section></div>
     <div class="due"><section><h2>Consumo per reparto</h2>
       ${tab("tRep", ["Reparto", "#Prelievi", "#Codici diversi"], k.reparti.map(x =>
         `<tr><td>${esc(x.reparto)}</td><td class="n">${x.prelievi}</td><td class="n">${x.codici}</td></tr>`).join(""), "Nessuno scarico nel periodo")}</section>
@@ -417,7 +440,7 @@ function disegnaAdmin(errore) {
     <h2>Giacenze <input type="search" placeholder="Cerca codice, descrizione, ubicazione" oninput="cerca(this, 'tGia')"></h2>
     ${tab("tGia", ["Codice", "Descrizione", "Ubicazione", "#Giacenza", "#Scorta min", "#Scorta max"], codici.map(c =>
       `<tr class="${sotto(c) ? "sotto" : ""}"><td>${esc(c)}</td><td>${esc(prodotti[c])}</td><td>${esc(ubicazioni[c])}</td><td class="n">${num(giacenze[c])}</td><td class="n">${num(scorte[c]?.[0])}</td><td class="n">${num(scorte[c]?.[1])}</td></tr>`).join(""),
-      "Nessuna giacenza nota: un codice compare qui dopo il primo inventario fatto dall'app")}
+      "Nessuna giacenza di Giove: manca l'export nella cartella “giacenze giove”")}
     <h2>Movimenti <input type="search" placeholder="Cerca data, tipo, operatore, reparto, codice…" oninput="cerca(this, 'tMov')"></h2>
     ${tab("tMov", ["Data", "Tipo", "Operatore", "Rif", "Codice", "Descrizione", "#Qta", "#Attesa", "Motivo", "Documento"], mov.map(m =>
       `<tr><td>${esc(m[1])}</td><td>${m[10] === "SI" ? '<span class="badge">URGENTE</span>' : ""}${esc(m[2])}</td><td>${esc(m[3])}</td><td>${esc(m[4])}</td><td>${esc(m[5])}</td><td>${esc(m[6])}</td><td class="n">${esc(m[7])}</td><td class="n">${esc(m[8])}</td><td>${esc(m[11])}</td><td>${esc(m[0])}</td></tr>`).join(""),
@@ -682,12 +705,12 @@ async function caricaRichiesti() {
   if (tipo === "acquisti") disegna();
   return true;
 }
-// articoli con giacenza nota sotto la scorta minima (scheda "scorte" del Google Sheet)
+// articoli con giacenza di Giove sotto la scorta minima (scheda "scorte" del Google Sheet)
 async function sottoscorta() {
   avviso("Calcolo giacenze…", 10000);
   const [, verificati] = await Promise.all([caricaProdotti(store.get("token")), caricaRichiesti()]);
   const sotto = Object.keys(scorte).filter(c => giacenze[c] !== undefined && scorte[c][0] !== "" && giacenze[c] < scorte[c][0] && !bozza.righe.some(r => r.codice === c));
-  if (!sotto.length) return avviso(Object.keys(giacenze).length ? "Nessun altro articolo sotto la scorta minima" : "Giacenze non ancora note: serve un inventario", 4000);
+  if (!sotto.length) return avviso(Object.keys(giacenze).length ? "Nessun altro articolo sotto la scorta minima" : "Nessuna giacenza di Giove: manca l'export nella cartella “giacenze giove”", 4000);
   sotto.forEach(c => bozza.righe.push({ codice: c, descrizione: prodotti[c] || "", qta: 1, giacenza: giacenze[c] }));
   salva(); disegna(); avviso(sotto.length + " articoli sottoscorta aggiunti" + (verificati ? "" : " — richieste già fatte non verificate: server non raggiungibile"), verificati ? 3000 : 6000);
 }
