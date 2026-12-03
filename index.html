@@ -146,6 +146,7 @@
   .tab td.n, .tab th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .tab tr.capo td { background: var(--fill); font-weight: 600; }
   .tab tr.sotto td.n { color: var(--red); font-weight: 600; }
+  .qta input.conta { width: 84px; border: 0; border-radius: 10px; background: var(--fill); color: var(--label); font: inherit; font-size: 17px; padding: 8px 10px; text-align: right; }
   .nota-giove, .allarme { margin: 0 0 12px; font-size: 14px; }
   .allarme { color: var(--red); font-weight: 600; }
   .tab .badge { color: #fff; background: var(--red); font-size: 12px; font-weight: 700; border-radius: 6px; padding: 2px 6px; margin-right: 6px; }
@@ -210,7 +211,7 @@ const ICO = {
   elenco: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
   catalogo: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8h6"/>',
 };
-ICO.extra = ICO.acquisti;
+ICO.extra = ICO.acquisti; ICO.giacenza = ICO.inventario;
 const ico = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICO[n]}</svg>`;
 const APPS = {
   carico:     { nome: "Carico",     colore: "#34c759", invia: "Registra carico" },
@@ -220,6 +221,7 @@ const APPS = {
   acquisti:   { nome: "Richiesta acquisti", colore: "#ff9500", invia: "Invia richiesta" },
   catalogo:   { nome: "Modifica catalogo", colore: "#5856d6", invia: "Invia al capo produzione" },
   extra:      { nome: "Ordini acquisti", colore: "#ff2d55", rif: "Reparto", invia: "Invia all'ufficio acquisti", catalogo: true },
+  giacenza:   { nome: "Giacenza reparto", colore: "#30b0c7", rif: "Reparto", invia: "Invia giacenza" },
 };
 // richieste aperte che una funzione può richiamare: lo scarico evade gli ordini reparto
 // motivo dello scarico, obbligatorio: finisce nell'Excel, nel nome del file e nella colonna Motivo dei movimenti
@@ -232,7 +234,10 @@ const store = {
   get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
-let permesse = store.get("app") || [], prodotti = store.get("prodotti") || {}, ubicazioni = store.get("ubicazioni") || {}, foto = store.get("foto") || {}, giacenze = store.get("giacenze") || {}, scorte = store.get("scorte") || {}, barcode = store.get("barcode") || {}, grezzi = [], reparti = store.get("reparti") || {}, repartiAcq = store.get("repartiAcq") || {}, collega = null, richiesti = {}, tipo = null, bozza = null, scanner = null, armato = false, ordini = [], codici = [], testi = [], tutto = false, um = store.get("um") || {};
+let permesse = store.get("app") || [], prodotti = store.get("prodotti") || {}, ubicazioni = store.get("ubicazioni") || {}, foto = store.get("foto") || {}, giacenze = store.get("giacenze") || {}, scorte = store.get("scorte") || {}, barcode = store.get("barcode") || {}, grezzi = [], reparti = store.get("reparti") || {}, repartiAcq = store.get("repartiAcq") || {}, collega = null, richiesti = {}, tipo = null, bozza = null, scanner = null, armato = false, ordini = [], codici = [], testi = [], tutto = false, um = store.get("um") || {}, scorteRep = store.get("scorteReparti") || {};
+// riordino dei reparti (scheda "scorte reparti"): [categoria, massimo] di un articolo per quel reparto. A reintegro: massimo in reparto;
+// a richiesta: tetto per ordine. undefined = articolo senza storico nel reparto, nessun limite
+const limite = (rep, c) => scorteRep[String(rep || "").trim().toUpperCase()]?.[c];
 
 async function caricaProdotti(token) {
   const j = await fetch(SCRIPT_URL + "?token=" + encodeURIComponent(token)).then(r => r.json()).catch(() => null);
@@ -244,6 +249,7 @@ async function caricaProdotti(token) {
   store.set("magazzino", j.magazzino || ""); // "" = principale, altrimenti le bozze restano separate per magazzino
   ubicazioni = j.ubicazioni || {}; store.set("ubicazioni", ubicazioni);
   giacenze = j.giacenze || {}; store.set("giacenze", giacenze);
+  scorteRep = j.scorteReparti || {}; store.set("scorteReparti", scorteRep);
   scorte = j.scorte || {}; store.set("scorte", scorte);
   // facoltativi: arrivano solo dalla versione di Code.gs con le schede "reparti" e "um"
   reparti = j.reparti || {}; store.set("reparti", reparti);
@@ -464,6 +470,7 @@ function apri(t) {
   if (t === "inventario" && store.get("magazzino") === "resine" && !bozza.riferimento) bozza.riferimento = "Magazzino resine";
   testata(a.nome, true);
   if (t === "catalogo") return vistaCatalogo();
+  if (t === "giacenza") return vistaGiacenza();
   // reparto scelto da un elenco e ricordato sul telefono; senza la scheda "reparti" resta il campo libero
   const nomiReparti = a.catalogo ? Object.keys(reparti).sort() : [];
   if (nomiReparti.length && !reparti[bozza.riferimento]) bozza.riferimento = reparti[store.get("reparto")] ? store.get("reparto") : "";
@@ -587,6 +594,8 @@ function qtaCatalogo(i, v) {
   else if (k >= 0) bozza.righe.splice(k, 1);
   else if (n) bozza.righe.unshift({ codice: c, descrizione: prodotti[c] || "", qta: n, giacenza: giacenze[c] ?? "" });
   const el = $(`#cat [data-i="${i}"]`); el.classList.toggle("ok", !!n); el.querySelector("input").value = n;
+  const l = tipo === "ordini" && limite(bozza.riferimento, c);
+  if (l && n > l[1]) avviso(`Oltre il massimo per il reparto (${l[1]}): il resto arriva solo se il magazzino approva`, 4000);
   salva(); disegna();
 }
 // ultimo ordine inviato dal reparto, con le quantità di allora da ritoccare
@@ -739,16 +748,20 @@ async function toggleCam() {
 
 // un tocco per il caso normale: prelevato tutto il richiesto (scarico), contato quanto c'è in bolla (carico)
 function pari(r, i) {
-  const v = r.richiesta;
-  return v === undefined || v === "" || Number(v) === r.qta ? "" : `<button class="btn gray small" style="margin-left:auto" onclick="campo(${i},'qta',${Number(v)})">Tutto</button>`;
+  const v = r.richiesta, l = oltre(r);
+  return (l && r.qta !== l ? `<button class="btn gray small" style="margin-left:auto" onclick="campo(${i},'qta',${l})">Fino al massimo</button>` : "") +
+    (v === undefined || v === "" || Number(v) === r.qta ? "" : `<button class="btn gray small" style="margin-left:${l && r.qta !== l ? "6px" : "auto"}" onclick="campo(${i},'qta',${Number(v)})">Tutto</button>`);
 }
+// riga d'ordine chiesta oltre il massimo del reparto: il massimo, altrimenti 0. Dare di più = approvarla
+const oltre = r => { const l = tipo === "scarico" && r.richiesta !== undefined && limite(bozza.riferimento, r.codice); return l && r.richiesta > l[1] ? l[1] : 0; };
 // prima di registrare: cosa sta per partire, in una riga
 function riepilogo() {
   const n = bozza.righe.length, conta = f => bozza.righe.filter(f).length;
   if (tipo === "scarico" && bozza.ordine) {
     const fuori = conta(r => r.richiesta === undefined), completi = conta(r => r.richiesta !== undefined && r.qta >= r.richiesta), zero = conta(r => r.richiesta !== undefined && !r.qta && r.richiesta > 0);
     return `${completi} completi, ${n - fuori - completi - zero} parziali, ${zero} non prelevati${fuori ? `, ${fuori} fuori ordine` : ""}.\n` +
-      (bozza.chiudi ? "L'ordine viene CHIUSO anche se incompleto." : completi < n - fuori ? "L'ordine resta aperto per il residuo." : "");
+      (bozza.chiudi ? "L'ordine viene CHIUSO anche se incompleto." : completi < n - fuori ? "L'ordine resta aperto per il residuo." : "") +
+      (conta(r => oltre(r) && r.qta < r.richiesta) ? `\n${conta(r => oltre(r) && r.qta < r.richiesta)} righe oltre il massimo: il resto non resta da prelevare.` : "");
   }
   return `${n} articoli` + (tipo === "inventario" ? ` contati in ${bozza.riferimento.trim()}.` : ".");
 }
@@ -768,6 +781,9 @@ function disegna() {
       ${tipo === "inventario" && ubicazioni[r.codice] ? `<div class="meta">${bozza.riferimento.trim() && ubicazioni[r.codice].replace(/ \?$/, "").toUpperCase() !== bozza.riferimento.trim() ? '<span class="badge">ALTROVE</span>' : ""}Ubicazione nota: <strong>${esc(ubicazioni[r.codice])}</strong></div>` : ""}
       ${r.richiesta === undefined ? "" : r.prelevata > 0 ? `<div class="meta">Ordinati ${r.ordinata} · già prelevati ${r.prelevata} · da prelevare: <strong>${r.richiesta}</strong></div>`
         : `<div class="meta">Richiesti: <strong>${r.richiesta}</strong></div>`}
+      ${oltre(r) ? `<div class="meta"><span class="badge">OLTRE IL MASSIMO</span>massimo per il reparto: <strong>${oltre(r)}</strong>. Il resto si dà solo se lo approvi, altrimenti non resta da prelevare</div>` : ""}
+      ${tipo === "ordini" && limite(bozza.riferimento, r.codice) ? `<div class="meta">${r.qta > limite(bozza.riferimento, r.codice)[1] ? '<span class="badge">OLTRE IL MASSIMO</span>' : ""}${
+        limite(bozza.riferimento, r.codice)[0] === "A reintegro" ? "Articolo a reintegro, massimo in reparto" : "Massimo per ordine"}: <strong>${limite(bozza.riferimento, r.codice)[1]}</strong></div>` : ""}
       ${tipo === "acquisti" && richiesti[r.codice] ? `<div class="meta"><span class="badge">GIÀ RICHIESTO</span> il ${esc(richiesti[r.codice])}</div>` : ""}
       ${(tipo === "acquisti" || tipo === "scarico") && scorte[r.codice] ? `<div class="meta">Scorta min: <strong>${esc(scorte[r.codice][0]) || "–"}</strong> · max: <strong>${esc(scorte[r.codice][1]) || "–"}</strong></div>` : ""}
       ${tipo === "acquisti" ? `<div class="field">Giacenza attuale<input type="number" inputmode="decimal" placeholder="–" value="${esc(r.giacenza)}" onchange="campo(${i},'giacenza',this.value)"></div>
@@ -894,7 +910,8 @@ async function invia() {
   const j = await fetch(SCRIPT_URL, {
     method: "POST", headers: { "Content-Type": "text/plain" },
     body: JSON.stringify({ token: store.get("token"), tipo, nome, file: XLSX.write(wb, { type: "base64", bookType: "xlsx" }),
-      ordine: bozza.ordine, ordini: bozza.ordini, chiudi: !!bozza.chiudi, reparto: rif, data, operatore: op, urgente: !!$("#urg") && !!bozza.urgente, motivo: tipo === "ordini" ? bozza.motivo?.trim() : tipo === "scarico" ? bozza.causale : "",
+      ordine: bozza.ordine, ordini: bozza.ordini, chiudi: !!bozza.chiudi,
+      oltre: tipo === "scarico" && bozza.ordine ? bozza.righe.filter(r => oltre(r) && r.qta < r.richiesta).flatMap(r => (r.parti || [{ ordine: bozza.ordine }]).map(p => ({ ordine: p.ordine, codice: r.codice, descrizione: r.descrizione }))) : undefined, reparto: rif, data, operatore: op, urgente: !!$("#urg") && !!bozza.urgente, motivo: tipo === "ordini" ? bozza.motivo?.trim() : tipo === "scarico" ? bozza.causale : "",
       // riga unita da più ordini: una riga di movimento per ciascun ordine di partenza (l'Excel resta con una riga sola)
       righe: bozza.righe.flatMap(r => (r.parti ? ripartisci(r.qta, r.parti) : [{ qta: tipo === "acquisti" ? "" : r.qta, contata: tipo === "acquisti" && r.contata ? Number(r.giacenza) : undefined, // "Contata ora": vale come inventario
         attesa: tipo === "scarico" ? r.richiesta : tipo === "acquisti" ? r.giacenza : "" }]).map(x => ({ codice: r.codice, descrizione: r.descrizione, ...x }))) }),
@@ -910,6 +927,73 @@ async function invia() {
   bozza = { riferimento: "", righe: [] }; salva(); apri(tipo);
   if (j.avviso === false) avviso("Ordine salvato, ma l'avviso al magazzino NON è partito: chiama il magazziniere", 6000);
   else avviso(j.avviso ? "Salvato e magazziniere avvisato" : fatto, 5000);
+}
+
+// Giacenza reparto (riordino dei reparti): al giro il reparto scrive quanto ha degli articoli "A reintegro"; il server crea l'ordine
+// di reintegro per il magazzino (massimo − giacenza − già in arrivo). Non compilato = non contato, non zero
+function vistaGiacenza() {
+  const nomi = Object.keys(reparti).filter(n => scorteRep[n.toUpperCase()]).sort();
+  if (!reparti[bozza.riferimento] && nomi.includes(store.get("reparto"))) bozza.riferimento = store.get("reparto");
+  bozza.valori = bozza.valori || {};
+  $("#main").innerHTML = `
+    <div class="group">
+      <label class="cell"><span>Reparto</span><select id="rif"><option value="">Scegli…</option>${nomi.map(n => `<option ${bozza.riferimento === n ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+      <label class="cell"><span>Operatore</span><input id="op" placeholder="Nome" value="${esc(store.get("operatore") || "")}"></label>
+    </div>
+    <p class="note">Scrivi quanti pezzi hai in reparto di ogni articolo. Il magazzino ti porta quello che manca per arrivare al massimo. Lascia vuoto solo quello che non hai contato.</p>
+    <div class="group"><div class="cell"><input id="cerca" placeholder="Cerca descrizione o codice" autocorrect="off" enterkeyhint="search" oninput="filtraGiacenza()">
+      <button class="icon" aria-label="Svuota ricerca" onclick="$('#cerca').value = ''; filtraGiacenza()">${ico("chiudi")}</button></div></div>
+    <h2 id="conta"></h2><div id="lista"></div>
+    <div class="bar"><button class="btn" id="invia" onclick="inviaGiacenza()">${APPS.giacenza.invia}</button></div>`;
+  $("#rif").onchange = e => { bozza.riferimento = e.target.value; bozza.valori = {}; store.set("reparto", e.target.value); salva(); disegnaGiacenza(); };
+  $("#op").oninput = e => store.set("operatore", e.target.value);
+  if (!nomi.length) $("#lista").innerHTML = `<p class="note" style="margin:0 16px;text-align:center">Nessun reparto ha ancora gli articoli a reintegro (scheda "scorte reparti").</p>`;
+  else disegnaGiacenza();
+}
+// articoli a reintegro del reparto: prima nell'ordine del suo catalogo, poi gli altri per descrizione
+function articoliGiacenza() {
+  const sc = scorteRep[String(bozza.riferimento).toUpperCase()] || {}, mio = (reparti[bozza.riferimento] || []).map(v => v[1]);
+  const tutti = Object.keys(sc).filter(c => sc[c][0] === "A reintegro");
+  return [...mio.filter(c => tutti.includes(c)), ...tutti.filter(c => !mio.includes(c)).sort((a, b) => (prodotti[a] || a).localeCompare(prodotti[b] || b))];
+}
+function disegnaGiacenza() {
+  if (!bozza.riferimento) return $("#lista").innerHTML = "", $("#conta").textContent = "";
+  const lista = articoliGiacenza(), sc = scorteRep[bozza.riferimento.toUpperCase()];
+  codici = lista; testi = lista.map(c => norm(c + (prodotti[c] || "")));
+  $("#lista").innerHTML = lista.map((c, i) => `<div class="item riga ${bozza.valori[c] !== undefined ? "ok" : ""}" data-i="${i}" data-c="${esc(c)}">
+    <div><b>${esc(prodotti[c] || c)}</b><small>${esc(c)} · massimo ${sc[c][1]}${um[c] ? " " + esc(um[c]) : ""}</small></div>
+    <div class="qta"><input class="conta" type="number" inputmode="decimal" min="0" aria-label="Pezzi in reparto" placeholder="–" value="${bozza.valori[c] ?? ""}" onchange="valoreGiacenza(this)"></div></div>`).join("");
+  contaGiacenza(); filtraGiacenza();
+}
+function valoreGiacenza(el) {
+  const c = el.closest(".item").dataset.c;
+  if (el.value.trim() === "") delete bozza.valori[c]; else bozza.valori[c] = Math.max(0, Number(el.value.replace(",", ".")) || 0);
+  el.closest(".item").classList.toggle("ok", bozza.valori[c] !== undefined); salva(); contaGiacenza();
+}
+function contaGiacenza() { $("#conta").textContent = `Contati ${Object.keys(bozza.valori).length} di ${codici.length}`; }
+function filtraGiacenza() {
+  const parole = ($("#cerca")?.value || "").split(/\s+/).map(norm).filter(Boolean);
+  [...$("#lista").children].forEach(el => { if (el.dataset.i !== undefined) el.hidden = !parole.every(p => testi[el.dataset.i].includes(p)); });
+}
+async function inviaGiacenza() {
+  const contati = Object.keys(bozza.valori), op = $("#op").value.trim();
+  if (!bozza.riferimento) return avviso("Scegli il reparto");
+  if (!op) return avviso("Scrivi il nome dell'operatore");
+  if (!contati.length) return avviso("Nessun articolo contato");
+  const mancano = codici.length - contati.length;
+  if (!confirm(`Inviare la giacenza di ${contati.length} articoli?` + (mancano ? `\n\n${mancano} non contati: per quelli il magazzino non porta niente.` : ""))) return;
+  const btn = $("#invia"); btn.disabled = true; btn.textContent = "Invio in corso…";
+  if (!bozza.invio) { // nome fissato al primo tentativo: il reinvio non crea un secondo ordine
+    const d = new Date();
+    bozza.invio = { nome: nomeFile("giacenza", d, bozza.riferimento).replace(".xlsx", "_" + Math.random().toString(36).slice(2, 6) + ".xlsx"), data: d.toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" }) };
+    salva();
+  }
+  const j = await fetch(SCRIPT_URL, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ token: store.get("token"), tipo: "giacenza",
+    nome: bozza.invio.nome, data: bozza.invio.data, reparto: bozza.riferimento, operatore: op,
+    righe: contati.map(c => ({ codice: c, descrizione: prodotti[c] || "", qta: bozza.valori[c] })) }) }).then(r => r.json()).catch(() => null);
+  if (!j || j.error) return btn.disabled = false, btn.textContent = APPS.giacenza.invia, avviso("Errore invio: " + (j?.error || "server non raggiungibile") + " — i dati restano salvati", 4000);
+  const rep = bozza.riferimento; bozza = { riferimento: rep, righe: [], valori: {} }; salva(); apri("giacenza");
+  avviso(j.duplicato ? "Giacenza già inviata" : j.reintegro ? `Giacenza inviata: il magazzino porterà ${j.reintegro} articoli` : "Giacenza inviata: non manca niente", 5000);
 }
 
 // Modifica catalogo (reparti): articoli da aggiungere (come li chiamano, codice se lo trovano, foto) e da togliere dal catalogo
