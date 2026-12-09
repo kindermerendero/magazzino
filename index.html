@@ -208,7 +208,7 @@ const ICO = {
   elenco: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
   catalogo: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8h6"/>',
 };
-ICO.extra = ICO.acquisti;
+ICO.extra = ICO.acquisti; ICO.lotto = ICO.elenco;
 const ico = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICO[n]}</svg>`;
 const APPS = {
   carico:     { nome: "Carico",     colore: "#34c759", invia: "Registra carico" },
@@ -218,6 +218,7 @@ const APPS = {
   acquisti:   { nome: "Richiesta acquisti", colore: "#ff9500", invia: "Invia richiesta" },
   catalogo:   { nome: "Modifica catalogo", colore: "#5856d6", invia: "Invia al capo produzione" },
   extra:      { nome: "Ordini acquisti", colore: "#ff2d55", rif: "Reparto", invia: "Invia all'ufficio acquisti", catalogo: true },
+  lotto:      { nome: "Lotto di produzione", colore: "#a2845e", invia: "Crea scarico per Giove" },
 };
 // richieste aperte che una funzione può richiamare: lo scarico evade gli ordini reparto
 // motivo dello scarico, obbligatorio: finisce nell'Excel, nel nome del file e nella colonna Motivo dei movimenti
@@ -230,7 +231,7 @@ const store = {
   get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
-let permesse = store.get("app") || [], prodotti = store.get("prodotti") || {}, ubicazioni = store.get("ubicazioni") || {}, foto = store.get("foto") || {}, giacenze = store.get("giacenze") || {}, scorte = store.get("scorte") || {}, barcode = store.get("barcode") || {}, grezzi = [], reparti = store.get("reparti") || {}, repartiAcq = store.get("repartiAcq") || {}, collega = null, richiesti = {}, tipo = null, bozza = null, scanner = null, armato = false, ordini = [], codici = [], testi = [], tutto = false, um = store.get("um") || {};
+let permesse = store.get("app") || [], prodotti = store.get("prodotti") || {}, ubicazioni = store.get("ubicazioni") || {}, foto = store.get("foto") || {}, giacenze = store.get("giacenze") || {}, scorte = store.get("scorte") || {}, barcode = store.get("barcode") || {}, grezzi = [], reparti = store.get("reparti") || {}, repartiAcq = store.get("repartiAcq") || {}, collega = null, richiesti = {}, tipo = null, bozza = null, scanner = null, armato = false, ordini = [], codici = [], testi = [], tutto = false, um = store.get("um") || {}, distinta = store.get("distinta") || [];
 
 async function caricaProdotti(token) {
   const j = await fetch(SCRIPT_URL + "?token=" + encodeURIComponent(token)).then(r => r.json()).catch(() => null);
@@ -242,6 +243,7 @@ async function caricaProdotti(token) {
   store.set("magazzino", j.magazzino || ""); // "" = principale, altrimenti le bozze restano separate per magazzino
   ubicazioni = j.ubicazioni || {}; store.set("ubicazioni", ubicazioni);
   giacenze = j.giacenze || {}; store.set("giacenze", giacenze);
+  distinta = j.distinta || []; store.set("distinta", distinta); // minidistinte: [modello, configurazione, codice, descrizione, um, qta per pezzo]
   scorte = j.scorte || {}; store.set("scorte", scorte);
   // facoltativi: arrivano solo dalla versione di Code.gs con le schede "reparti" e "um"
   reparti = j.reparti || {}; store.set("reparti", reparti);
@@ -441,6 +443,7 @@ function apri(t) {
   if (t === "inventario" && store.get("magazzino") === "resine" && !bozza.riferimento) bozza.riferimento = "Magazzino resine";
   testata(a.nome, true);
   if (t === "catalogo") return vistaCatalogo();
+  if (t === "lotto") return vistaLotto();
   // reparto scelto da un elenco e ricordato sul telefono; senza la scheda "reparti" resta il campo libero
   const nomiReparti = a.catalogo ? Object.keys(reparti).sort() : [];
   if (nomiReparti.length && !reparti[bozza.riferimento]) bozza.riferimento = reparti[store.get("reparto")] ? store.get("reparto") : "";
@@ -887,6 +890,76 @@ async function invia() {
   bozza = { riferimento: "", righe: [] }; salva(); apri(tipo);
   if (j.avviso === false) avviso("Ordine salvato, ma l'avviso al magazzino NON è partito: chiama il magazziniere", 6000);
   else avviso(j.avviso ? "Salvato e magazziniere avvisato" : fatto, 5000);
+}
+
+// Lotto di produzione (2026-12-09): le configurazioni in programma nella settimana (es. HEAVEN pann DARK × 4). Il server le moltiplica
+// per le minidistinte (pezzi non gestiti dal magazzino: gusci, vassoi, telai…) e scrive lo scarico per Giove in "scarichi per giove"
+function settimanaIso(d) {
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+  const a = t.getUTCFullYear(); return `${a}-W${String(Math.ceil(((t - Date.UTC(a, 0, 1)) / 864e5 + 1) / 7)).padStart(2, "0")}`;
+}
+function vistaLotto() {
+  const lun = new Date(); lun.setDate(lun.getDate() - (lun.getDay() + 6) % 7);
+  const sett = [-1, 0, 1, 2].map(k => { const d = new Date(lun); d.setDate(d.getDate() + 7 * k); const f = new Date(d); f.setDate(f.getDate() + 6);
+    return [settimanaIso(d), `Settimana ${+settimanaIso(d).slice(-2)} · ${d.getDate()}/${d.getMonth() + 1}–${f.getDate()}/${f.getMonth() + 1}${k === 0 ? " (questa)" : ""}`]; });
+  if (!bozza.settimana || !sett.some(s => s[0] === bozza.settimana)) bozza.settimana = sett[1][0];
+  bozza.pezzi = bozza.pezzi || {};
+  const modelli = [...new Set(distinta.map(r => r[0]))];
+  $("#main").innerHTML = `
+    <div class="group">
+      <label class="cell"><span>Settimana</span><select id="sett">${sett.map(([k, t]) => `<option value="${k}" ${k === bozza.settimana ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <label class="cell"><span>Operatore</span><input id="op" placeholder="Nome" value="${esc(store.get("operatore") || "")}"></label>
+    </div>
+    <p class="note">Scrivi quanti pezzi di ogni configurazione ci sono nel lotto della settimana. I pezzi delle minidistinte (gusci, vassoi, telai…) finiscono in un file da importare in Giove, nella cartella «scarichi per giove».</p>
+    ${modelli.length ? modelli.map(m => `<h2>${esc(m)}</h2>${[...new Set(distinta.filter(r => r[0] === m).map(r => r[1]))].map(c => {
+      const k = JSON.stringify([m, c]);
+      return `<div class="item riga ${bozza.pezzi[k] ? "ok" : ""}" data-k="${esc(k)}"><div><b>${esc(c)}</b><small>${(n => n + (n === 1 ? " articolo" : " articoli"))(distinta.filter(r => r[0] === m && r[1] === c).length)}</small></div>
+        <div class="qta"><input class="conta" type="number" inputmode="numeric" min="0" aria-label="Pezzi" placeholder="–" value="${bozza.pezzi[k] || ""}" onchange="pezziLotto(this)"></div></div>`;
+    }).join("")}`).join("") : `<p class="note" style="text-align:center">Manca la scheda «distinta» nel Google Sheet: le configurazioni arrivano da lì.</p>`}
+    <h2 id="totLotto"></h2>
+    <button class="btn gray" style="margin-bottom:10px" onclick="anteprimaLotto()">${ico("elenco")}Pezzi da scaricare</button><div id="anteprima"></div>
+    <div class="bar"><button class="btn" id="invia" onclick="inviaLotto()">${APPS.lotto.invia}</button></div>`;
+  $("#sett").onchange = e => { bozza.settimana = e.target.value; salva(); };
+  $("#op").oninput = e => store.set("operatore", e.target.value);
+  totLotto();
+}
+function pezziLotto(el) {
+  const k = el.closest(".item").dataset.k, n = Math.max(0, Math.round(Number(el.value.replace(",", ".")) || 0));
+  if (n) bozza.pezzi[k] = n; else delete bozza.pezzi[k];
+  el.value = n || ""; el.closest(".item").classList.toggle("ok", !!n); salva(); totLotto();
+  if ($("#anteprima").innerHTML) anteprimaLotto();
+}
+// configurazioni × minidistinta → { codice: quantità } (lo stesso calcolo lo rifà il server)
+function esplodiLotto() {
+  const tot = {};
+  Object.entries(bozza.pezzi).forEach(([k, n]) => { const [m, c] = JSON.parse(k);
+    distinta.filter(r => r[0] === m && r[1] === c).forEach(r => tot[r[2]] = Math.round(((tot[r[2]] || 0) + n * r[5]) * 1000) / 1000); });
+  return tot;
+}
+function totLotto() {
+  const n = Object.values(bozza.pezzi).reduce((a, b) => a + b, 0);
+  $("#totLotto").textContent = n ? `${n} pezzi in ${Object.keys(bozza.pezzi).length} configurazioni · ${Object.keys(esplodiLotto()).length} articoli da scaricare` : "";
+}
+function anteprimaLotto() {
+  const tot = esplodiLotto(), info = Object.fromEntries(distinta.map(r => [r[2], r]));
+  $("#anteprima").innerHTML = Object.keys(tot).length ? Object.keys(tot).sort((a, b) => info[a][3].localeCompare(info[b][3])).map(c =>
+    `<div class="item riga"><div><b>${esc(info[c][3] || c)}</b><small>${esc(c)}</small></div><div class="qta"><b>${String(tot[c]).replace(".", ",")}</b><small>${esc(info[c][4])}</small></div></div>`).join("")
+    : `<p class="note" style="text-align:center">Nessuna configurazione con pezzi.</p>`;
+}
+async function inviaLotto(sostituisci = false) {
+  const op = $("#op").value.trim(), righe = Object.entries(bozza.pezzi).map(([k, n]) => { const [modello, configurazione] = JSON.parse(k); return { modello, configurazione, pezzi: n }; });
+  if (!op) return avviso("Scrivi il nome dell'operatore");
+  if (!righe.length) return avviso("Nessuna configurazione con pezzi");
+  const nomeSett = $("#sett").selectedOptions[0].textContent;
+  if (!sostituisci && !confirm(`Creare lo scarico per Giove del lotto ${nomeSett}?\n\n${$("#totLotto").textContent}`)) return;
+  const btn = $("#invia"); btn.disabled = true; btn.textContent = "Invio in corso…";
+  const j = await fetch(SCRIPT_URL, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ token: store.get("token"), tipo: "lotto",
+    settimana: bozza.settimana, operatore: op, data: new Date().toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" }), righe, sostituisci }) }).then(r => r.json()).catch(() => null);
+  btn.disabled = false; btn.textContent = APPS.lotto.invia;
+  if (!j || j.error) return avviso("Errore invio: " + (j?.error || "server non raggiungibile") + " — i dati restano salvati", 5000);
+  if (j.esiste) return confirm(`Il lotto della ${nomeSett} è già stato inviato (${j.data}, ${j.operatore}).\n\nSostituirlo con questo? Il file di prima va nel cestino.`) && inviaLotto(true);
+  bozza = { settimana: bozza.settimana, pezzi: {}, righe: [] }; salva(); apri("lotto");
+  avviso(`${j.sostituito ? "Lotto sostituito" : "Lotto inviato"}: ${j.articoli} articoli in ${j.file}`, 5000);
 }
 
 // Modifica catalogo (reparti): articoli da aggiungere (come li chiamano, codice se lo trovano, foto) e da togliere dal catalogo
