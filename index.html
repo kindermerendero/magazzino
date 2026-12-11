@@ -233,6 +233,10 @@ const store = {
 };
 let permesse = store.get("app") || [], prodotti = store.get("prodotti") || {}, ubicazioni = store.get("ubicazioni") || {}, foto = store.get("foto") || {}, giacenze = store.get("giacenze") || {}, scorte = store.get("scorte") || {}, barcode = store.get("barcode") || {}, grezzi = [], reparti = store.get("reparti") || {}, repartiAcq = store.get("repartiAcq") || {}, collega = null, richiesti = {}, tipo = null, bozza = null, scanner = null, armato = false, ordini = [], codici = [], testi = [], tutto = false, um = store.get("um") || {}, distinta = store.get("distinta") || [];
 
+// ubicazioni di un codice: più scaffali separati da " / ", " ?" in coda = non ancora verificata nell'inventario in corso
+const listaUbi = u => String(u || "").replace(/ \?$/, "").split(" / ").map(x => x.trim()).filter(Boolean);
+const altrove = c => { const rif = bozza.riferimento.trim(); return !!rif && !!ubicazioni[c] && !listaUbi(ubicazioni[c]).some(x => x.toUpperCase() === rif); };
+
 async function caricaProdotti(token) {
   const j = await fetch(SCRIPT_URL + "?token=" + encodeURIComponent(token)).then(r => r.json()).catch(() => null);
   if (!j) return avviso("Anagrafica non aggiornata: server non raggiungibile", 3000), true;
@@ -472,7 +476,7 @@ function apri(t) {
         Object.keys(reparti).sort().map(n => `<option ${bozza.riferimento === n ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`}
       ${t === "scarico" && bozza.ordine && permesse.includes("elenco") ? `<label class="cell"><span>Chiudi anche se incompleto</span><input type="checkbox" class="switch" id="chiudi" ${bozza.chiudi ? "checked" : ""}></label>` : ""}
     </div>
-    ${t !== "inventario" ? "" : `<datalist id="ubi">${[...new Set(Object.values(ubicazioni).map(u => u.replace(/ \?$/, "")))].sort().map(u => `<option value="${esc(u)}">`).join("")}</datalist>`}
+    ${t !== "inventario" ? "" : `<datalist id="ubi">${[...new Set([...Object.values(ubicazioni).flatMap(listaUbi), ...Object.keys(reparti).map(n => n.toUpperCase())])].sort().map(u => `<option value="${esc(u)}">`).join("")}</datalist>`}
     ${a.catalogo ? `
     ${t === "ordini" ? `<button class="btn gray" style="margin-bottom:20px" onclick="ripeti()">${ico("elenco")}Ripeti ultimo ordine</button>` : ""}
     <div class="seg"><button id="tabCat" onclick="vista('cat')">Catalogo</button><button id="tabSel" onclick="vista('sel')"></button></div>
@@ -745,7 +749,8 @@ function disegna() {
       <div class="top"><div>${APPS[tipo].catalogo && r.descrizione ? `<b>${esc(r.descrizione)}</b><small>${esc(r.codice)}</small>` : `<b>${esc(r.codice)}</b><small>${esc(r.descrizione) || "Non in anagrafica"}</small>`}</div>
         <button class="icon del" aria-label="Rimuovi" onclick="rimuovi(${i})">${ico("trash")}</button></div>
       ${tipo === "scarico" ? `<button class="ubi ${ubicazioni[r.codice] ? "" : "vuota"}" onclick="modificaUbicazione(${i})">${ico("pin")}${esc(ubicazioni[r.codice]) || "Ubicazione non nota"} <span>Modifica</span></button>` : ""}
-      ${tipo === "inventario" && ubicazioni[r.codice] ? `<div class="meta">${bozza.riferimento.trim() && ubicazioni[r.codice].replace(/ \?$/, "").toUpperCase() !== bozza.riferimento.trim() ? '<span class="badge">ALTROVE</span>' : ""}Ubicazione nota: <strong>${esc(ubicazioni[r.codice])}</strong></div>` : ""}
+      ${tipo === "inventario" && ubicazioni[r.codice] ? `<div class="meta">${altrove(r.codice) ? '<span class="badge">ALTROVE</span>' : ""}Ubicazione nota: <strong>${esc(ubicazioni[r.codice])}</strong></div>` : ""}
+      ${tipo === "inventario" && altrove(r.codice) ? `<label class="field">Spostato qui (toglie le altre ubicazioni)<span><input type="checkbox" class="switch" ${r.sposta ? "checked" : ""} onchange="campo(${i},'sposta',this.checked)"></span></label>` : ""}
       ${r.richiesta === undefined ? "" : r.prelevata > 0 ? `<div class="meta">Ordinati ${r.ordinata} · già prelevati ${r.prelevata} · da prelevare: <strong>${r.richiesta}</strong></div>`
         : `<div class="meta">Richiesti: <strong>${r.richiesta}</strong></div>`}
       ${tipo === "acquisti" && richiesti[r.codice] ? `<div class="meta"><span class="badge">GIÀ RICHIESTO</span> il ${esc(richiesti[r.codice])}</div>` : ""}
@@ -877,7 +882,7 @@ async function invia() {
       ordine: bozza.ordine, ordini: bozza.ordini, chiudi: !!bozza.chiudi, reparto: rif, data, operatore: op, urgente: !!$("#urg") && !!bozza.urgente, motivo: tipo === "ordini" ? bozza.motivo?.trim() : tipo === "scarico" ? bozza.causale : "",
       // riga unita da più ordini: una riga di movimento per ciascun ordine di partenza (l'Excel resta con una riga sola)
       righe: bozza.righe.flatMap(r => (r.parti ? ripartisci(r.qta, r.parti) : [{ qta: tipo === "acquisti" ? "" : r.qta, contata: tipo === "acquisti" && r.contata ? Number(r.giacenza) : undefined, // "Contata ora": vale come inventario
-        attesa: tipo === "scarico" ? r.richiesta : tipo === "acquisti" ? r.giacenza : "" }]).map(x => ({ codice: r.codice, descrizione: r.descrizione, ...x }))) }),
+        attesa: tipo === "scarico" ? r.richiesta : tipo === "acquisti" ? r.giacenza : "", sposta: tipo === "inventario" && altrove(r.codice) && r.sposta || undefined }]).map(x => ({ codice: r.codice, descrizione: r.descrizione, ...x }))) }),
   }).then(r => r.json()).catch(() => null);
   if (!j || j.error) return btn.disabled = false, btn.textContent = APPS[tipo].invia, avviso("Errore invio: " + (j?.error || "server non raggiungibile") + " — i dati restano salvati", 4000);
   // il primo invio era arrivato, ma nel frattempo la bozza è cambiata: quelle modifiche non sono sul server
