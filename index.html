@@ -656,7 +656,9 @@ function aggiungi(codice) {
       return collega = codice, avviso("Ora scansiona il QR dell'articolo o scrivi il suo codice", 5000);
   }
   if (collega && prodotti[codice]) return salvaBarcode(collega, codice);
-  let r = bozza.righe.find(x => x.codice === codice);
+  // inventario: una riga per ogni lettura, anche dello stesso codice nella stessa ubicazione (ogni punto contato resta controllabile);
+  // nelle resine invece le letture sommano le confezioni
+  let r = tipo === "inventario" && !kg ? null : bozza.righe.find(x => x.codice === codice);
   // lettura sbagliata o articolo fuori dalla richiesta richiamata: non entra senza conferma
   if (!r && !prodotti[codice] && !confirm(`${codice} non è in anagrafica: può essere una lettura sbagliata.\nAggiungerlo lo stesso?`)) return;
   if (!r && prodotti[codice] && bozza.ordine && !confirm(`${codice} — ${prodotti[codice]}\nnon è nella ${DA[tipo].nome}. Aggiungerlo lo stesso?`)) return;
