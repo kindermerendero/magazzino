@@ -240,7 +240,7 @@ let permesse = store.get("app") || [], prodotti = store.get("prodotti") || {}, u
 // a richiesta: tetto per ordine. undefined = articolo senza storico nel reparto, nessun limite
 const limite = (rep, c) => scorteRep[String(rep || "").trim().toUpperCase()]?.[c];
 
-// ubicazioni di un codice: più scaffali separati da " / ", " ?" in coda = non ancora verificata nell'inventario in corso
+// ubicazioni di un codice: più scaffali separati da " / " (" ?" in coda: ubicazione incerta delle vecchie importazioni)
 const listaUbi = u => String(u || "").replace(/ \?$/, "").split(" / ").map(x => x.trim()).filter(Boolean);
 const altrove = c => { const rif = bozza.riferimento.trim(); return !!rif && !!ubicazioni[c] && !listaUbi(ubicazioni[c]).some(x => x.toUpperCase() === rif); };
 
