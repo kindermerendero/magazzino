@@ -233,7 +233,7 @@ const store = {
 };
 let permesse = store.get("app") || [], prodotti = store.get("prodotti") || {}, ubicazioni = store.get("ubicazioni") || {}, foto = store.get("foto") || {}, giacenze = store.get("giacenze") || {}, scorte = store.get("scorte") || {}, barcode = store.get("barcode") || {}, grezzi = [], reparti = store.get("reparti") || {}, repartiAcq = store.get("repartiAcq") || {}, collega = null, richiesti = {}, tipo = null, bozza = null, scanner = null, armato = false, ordini = [], codici = [], testi = [], tutto = false, um = store.get("um") || {}, distinta = store.get("distinta") || [];
 
-// ubicazioni di un codice: più scaffali separati da " / ", " ?" in coda = non ancora verificata nell'inventario in corso
+// ubicazioni di un codice: più scaffali separati da " / " (" ?" in coda: ubicazione incerta delle vecchie importazioni)
 const listaUbi = u => String(u || "").replace(/ \?$/, "").split(" / ").map(x => x.trim()).filter(Boolean);
 const altrove = c => { const rif = bozza.riferimento.trim(); return !!rif && !!ubicazioni[c] && !listaUbi(ubicazioni[c]).some(x => x.toUpperCase() === rif); };
 
