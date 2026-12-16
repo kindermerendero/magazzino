@@ -231,7 +231,7 @@ const store = {
   get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
-let permesse = store.get("app") || [], prodotti = store.get("prodotti") || {}, ubicazioni = store.get("ubicazioni") || {}, foto = store.get("foto") || {}, giacenze = store.get("giacenze") || {}, scorte = store.get("scorte") || {}, barcode = store.get("barcode") || {}, grezzi = [], reparti = store.get("reparti") || {}, repartiAcq = store.get("repartiAcq") || {}, collega = null, richiesti = {}, tipo = null, bozza = null, scanner = null, armato = false, ordini = [], codici = [], testi = [], tutto = false, um = store.get("um") || {}, distinta = store.get("distinta") || [];
+let permesse = store.get("app") || [], prodotti = store.get("prodotti") || {}, ubicazioni = store.get("ubicazioni") || {}, foto = store.get("foto") || {}, giacenze = store.get("giacenze") || {}, scorte = store.get("scorte") || {}, barcode = store.get("barcode") || {}, grezzi = [], reparti = store.get("reparti") || {}, repartiAcq = store.get("repartiAcq") || {}, collega = null, richiesti = {}, tipo = null, bozza = null, scanner = null, armato = false, ordini = [], inventari = [], codici = [], testi = [], tutto = false, um = store.get("um") || {}, distinta = store.get("distinta") || [];
 
 // ubicazioni di un codice: più scaffali separati da " / " (" ?" in coda: ubicazione incerta delle vecchie importazioni)
 const listaUbi = u => String(u || "").replace(/ \?$/, "").split(" / ").map(x => x.trim()).filter(Boolean);
@@ -460,6 +460,7 @@ function apri(t) {
          <button class="icon" aria-label="Sgancia" onclick="sganciaOrdine()">${ico("chiudi")}</button></div>`
       : `<button class="btn gray" style="margin-bottom:${t === "scarico" ? 10 : 20}px" onclick="elencoOrdini()">${ico("elenco")}Richiama ${DA[t].nome}</button>
          ${t === "scarico" ? `<button class="btn gray" style="margin-bottom:20px" onclick="elencoEvasi()">${ico("elenco")}Ordini evasi</button>` : ""}`}
+    ${t === "inventario" ? `<button class="btn gray" style="margin-bottom:20px" onclick="elencoInventari()">${ico("elenco")}Richiama inventario</button>` : ""}
     ${t === "acquisti" ? `<button class="btn gray" style="margin-bottom:20px" onclick="sottoscorta()">${ico("elenco")}Aggiungi articoli sottoscorta</button>` : ""}
     <div class="group">
       ${!a.rif ? "" : nomiReparti.length ? `<label class="cell"><span>${a.rif}</span><select id="rif"><option value="">Scegli…</option>${
@@ -617,6 +618,27 @@ async function elencoEvasi() {
       ${o.righe.map(r => `<div class="meta">${esc(r.codice)} ${esc(prodotti[r.codice] || r.descrizione || "")}<br>
         Ordinati ${r.ordinata} · prelevati <b>${r.prelevata}</b>${r.annullata ? " · ANNULLATA" : o.esito === "Parzialmente evaso" && r.prelevata < r.ordinata ? ` · da prelevare ${r.ordinata - r.prelevata}` : ""}</div>`).join("")}
     </details>`).join("") + `<button class="btn gray" onclick="disegna()">Chiudi elenco</button>`;
+}
+// inventari già inviati, dal più recente: un tocco li ricarica con le quantità di allora; reinviato diventa una conta nuova dell'ubicazione
+async function elencoInventari() {
+  $("#conta").textContent = "Caricamento…"; $("#lista").innerHTML = "";
+  const j = await fetch(SCRIPT_URL + "?inventari=1&token=" + encodeURIComponent(store.get("token"))).then(r => r.json()).catch(() => null);
+  if (!j || j.error || !j.inventari) return disegna(), avviso("Elenco non disponibile: " + (j?.error || (j ? "funzione non ancora attiva sul server" : "server non raggiungibile")), 3000);
+  if (!j.inventari.length) return disegna(), avviso("Nessun inventario precedente");
+  inventari = j.inventari;
+  $("#conta").textContent = `Inventari fatti (ultimi ${inventari.length})`;
+  $("#lista").innerHTML = inventari.map((o, i) => `
+    <div class="rigaOrdine"><button class="ordine" onclick="richiamaInventario(${i})"><div>
+      <b>${esc(o.ubicazione)}</b><small>${esc(o.data)} · ${o.righe.length} righe · ${esc(o.operatore)}</small></div>${ico("avanti")}</button></div>`).join("")
+    + `<button class="btn gray" onclick="disegna()">Chiudi elenco</button>`;
+}
+function richiamaInventario(i) {
+  if (bozza.righe.length && !confirm("Sostituire gli articoli già contati con l'inventario richiamato?")) return;
+  const o = inventari[i];
+  bozza = { riferimento: o.ubicazione, righe: o.righe.map(r => ({ codice: r.codice, descrizione: prodotti[r.codice] || r.descrizione, qta: r.qta, giacenza: "" })) };
+  // resine: i kg tornano in confezioni col formato ricordato sul telefono; formato ignoto o che non divide = una confezione da tutti i kg
+  if (store.get("magazzino") === "resine") bozza.righe.forEach(r => { const p = Number((store.get("formati") || {})[r.codice]); [r.conf, r.peso] = p && Number.isInteger(r.qta / p) ? [r.qta / p, p] : [1, r.qta]; });
+  salva(); apri(tipo); avviso(`Inventario ${o.ubicazione} del ${o.data} caricato: controlla le quantità`, 4000);
 }
 // ordine reparto sbagliato: chiuso con motivo ANNULLATO, resta nello storico. Ordini uniti: si chiede per ognuno, così si annulla solo quello sbagliato
 async function annulla(i) {
